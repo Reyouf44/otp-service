@@ -146,3 +146,40 @@ There are 141 tests covering every rule above. `-W error` turns every warning in
   - the container logs contain the masked send line and no 6-digit code
 
   The job then prints the logs and removes the container.
+
+## How I built this with AI agents
+
+I built this with Claude Code, in small steps, reviewing each one before moving on.
+
+1. **Plan before code.** I gave the agent the requirements and asked for a plan first: structure, endpoints, data model and security. Its plan went beyond the brief in two places: HMAC instead of a plain hash (a plain hash of a 6-digit code can be brute-forced) and single-use codes. It ended with three open questions, and I answered them before any code was written.
+2. **My decisions on the plan.**
+   - Accept the common Saudi formats (05..., 9665..., +9665...) and normalize them. The agent had recommended accepting +9665 only.
+   - Make new codes invalidate older pending ones, and return 404 for unknown request IDs. Both were options the agent raised.
+   - Add `/health`, `.gitignore` and `.env.example`, and require the HMAC secret from the environment so a real secret is never committed.
+3. **Small steps, one commit each:** core API and tests, Docker, CI, three hardening commits, then this README. Each step had to pass `pytest -W error`, and once CI existed, the pipeline too.
+4. **Review and hardening.** When I asked what came next, the agent flagged three gaps:
+   - anyone could call the endpoints
+   - a per-phone limit alone doesn't stop SMS pumping
+   - the mock sender logged plain codes, which were visible in the public CI logs
+
+   I chose to fix all three and set the requirements:
+   - an `X-API-Key` header compared in constant time
+   - per-IP and global limits configurable by env
+   - `X-Forwarded-For` trusted only when `OTP_TRUST_PROXY=true`
+   - no codes in logs unless `OTP_DEBUG_LOG_CODES=true`
+   - refusing to start with the mock sender in production
+
+**Who caught what**
+
+| Issue | Caught by | Outcome |
+|---|---|---|
+| `\d` accepted Arabic-Indic digits, so `١٢٣٤٥٦` passed as a valid code | The tests, on the first run | Fixed with `[0-9]` |
+| The same flaw in the phone regex (`05١٢٣٤٥٦٧٨` would pass) | The agent, while fixing the above. No test covered it yet | Fixed, tests added |
+| The agent replaced the test dependency `httpx` with `httpx2` on its own, to silence a deprecation warning | Me. I asked for the author, homepage, the exact warning and proof it was legitimate, or a switch back | Verified (owned by Pydantic on PyPI, published from GitHub Actions with verified provenance, imported by Starlette's TestClient), so kept and pinned |
+| uvicorn trusts `X-Forwarded-For` from 127.0.0.1 by default, which would bypass `OTP_TRUST_PROXY` | The agent | `--no-proxy-headers` in the Dockerfile, with a test |
+| The mock sender's masked log line at INFO level would not appear under uvicorn | The agent | Logged at WARNING |
+| A CI edit failed to apply, and the API key commit was made without it | The agent, before pushing | Amended before push, so every pushed commit is consistent |
+
+**What the agent got wrong:** its first version used `\d` to validate digits. In Python and Pydantic, `\d` also matches Arabic-Indic digits. The tests caught the code case, and the agent then found the same flaw in the phone pattern. Both now use `[0-9]`, with tests for these inputs. For a Saudi service, where users may type on an Arabic keyboard, this matters. It also changed a dependency without verifying it until I asked. Docker was not installed on my machine, so the image was first built and tested by CI.
+
+**What I checked myself:** I reviewed the plan and made the design decisions above. I audited the one dependency change. I required the tests and CI to pass before each step counted as done. I read every change before committing and ran the test suite locally myself, in addition to the agent's runs.
