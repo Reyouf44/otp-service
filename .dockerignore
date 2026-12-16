@@ -1,0 +1,20 @@
+# Keep secrets, local state and dev files out of the build context.
+.env
+.env.*
+!.env.example
+*.db
+*.db-journal
+*.sqlite3
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.git/
+.gitignore
+tests/
+Dockerfile
+.dockerignore
