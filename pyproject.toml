@@ -1,0 +1,19 @@
+[project]
+name = "otp-service"
+version = "0.1.0"
+description = "Small OTP (one-time password) service built with FastAPI and SQLite."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "httpx2>=2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
