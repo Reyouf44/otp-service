@@ -43,8 +43,8 @@ def test_openapi_documents_every_error(client):
     spec = client.get("/openapi.json").json()
     send = spec["paths"]["/otp/send"]["post"]["responses"]
     verify = spec["paths"]["/otp/verify"]["post"]["responses"]
-    assert set(send) == {"201", "422", "429"}
-    assert set(verify) == {"200", "400", "404", "409", "410", "422", "423"}
+    assert set(send) == {"201", "401", "422", "429"}
+    assert set(verify) == {"200", "400", "401", "404", "409", "410", "422", "423"}
 
     documented_codes = {
         ex["value"]["error"]["code"]
@@ -54,7 +54,7 @@ def test_openapi_documents_every_error(client):
         for ex in r["content"]["application/json"]["examples"].values()
     }
     assert documented_codes == {
-        "INVALID_PHONE", "RATE_LIMITED", "INVALID_CODE", "REQUEST_NOT_FOUND",
+        "UNAUTHORIZED", "INVALID_PHONE", "RATE_LIMITED", "INVALID_CODE", "REQUEST_NOT_FOUND",
         "OTP_ALREADY_USED", "OTP_EXPIRED", "OTP_SUPERSEDED", "INVALID_CODE_FORMAT", "OTP_LOCKED",
     }
 

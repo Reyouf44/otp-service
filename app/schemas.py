@@ -68,7 +68,7 @@ class ErrorDetail(BaseModel):
 class ErrorBody(BaseModel):
     code: str = Field(
         description=(
-            "Machine-readable error code: INVALID_PHONE, INVALID_CODE_FORMAT, VALIDATION_ERROR, "
+            "Machine-readable error code: UNAUTHORIZED, INVALID_PHONE, INVALID_CODE_FORMAT, VALIDATION_ERROR, "
             "RATE_LIMITED, REQUEST_NOT_FOUND, INVALID_CODE, OTP_LOCKED, OTP_EXPIRED, "
             "OTP_SUPERSEDED, OTP_ALREADY_USED, NOT_FOUND, METHOD_NOT_ALLOWED, SERVICE_UNAVAILABLE."
         )

@@ -5,7 +5,7 @@ import pytest
 from app import security
 from app.config import ConfigError, Settings
 from app.main import create_app
-from tests.conftest import wrong_code
+from tests.conftest import TEST_API_KEY, wrong_code
 
 
 def test_verify_uses_constant_time_compare(client, send_otp, monkeypatch):
@@ -39,17 +39,19 @@ def test_generated_codes_keep_leading_zeros(monkeypatch):
 
 def test_app_refuses_to_start_without_secret(monkeypatch):
     monkeypatch.delenv("OTP_HMAC_SECRET", raising=False)
+    monkeypatch.setenv("OTP_API_KEY", TEST_API_KEY)
     with pytest.raises(ConfigError, match="OTP_HMAC_SECRET"):
         create_app()
 
 
 def test_short_secret_rejected():
     with pytest.raises(ConfigError, match="at least 32"):
-        Settings(hmac_secret="too-short")
+        Settings(hmac_secret="too-short", api_key=TEST_API_KEY)
 
 
 def test_secret_read_from_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("OTP_HMAC_SECRET", "x" * 40)
+    monkeypatch.setenv("OTP_API_KEY", TEST_API_KEY)
     monkeypatch.setenv("OTP_DB_PATH", str(tmp_path / "env.db"))
     s = Settings.from_env()
     assert s.hmac_secret == "x" * 40
@@ -61,8 +63,15 @@ def test_codes_from_different_secrets_do_not_verify(tmp_path, clock, sender):
     from fastapi.testclient import TestClient
 
     db = str(tmp_path / "shared.db")
-    app_a = TestClient(create_app(Settings("a" * 32, db_path=db), clock=clock, sender=sender))
-    app_b = TestClient(create_app(Settings("b" * 32, db_path=db), clock=clock, sender=sender))
+    headers = {"X-API-Key": TEST_API_KEY}
+    app_a = TestClient(
+        create_app(Settings("a" * 32, TEST_API_KEY, db_path=db), clock=clock, sender=sender),
+        headers=headers,
+    )
+    app_b = TestClient(
+        create_app(Settings("b" * 32, TEST_API_KEY, db_path=db), clock=clock, sender=sender),
+        headers=headers,
+    )
     request_id = app_a.post("/otp/send", json={"phone": "+966512345678"}).json()["request_id"]
     resp = app_b.post("/otp/verify", json={"request_id": request_id, "code": sender.last_code})
     assert resp.status_code == 400

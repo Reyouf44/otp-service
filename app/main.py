@@ -7,17 +7,19 @@ Run with:  uvicorn app.main:create_app --factory
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.clock import Clock, system_clock
 from app.config import Settings
 from app.db import connect, init_db
-from app.errors import OTPError
+from app.errors import OTPError, Unauthorized
 from app.phone import PHONE_FORMAT_HELP
 from app.schemas import (
     ErrorResponse,
@@ -32,6 +34,9 @@ from app.service import OTPService
 
 API_DESCRIPTION = """
 One-time password (OTP) service for Saudi mobile numbers.
+
+**Authentication**: `/otp/send` and `/otp/verify` require an `X-API-Key` header.
+`/health` does not.
 
 **Flow**
 1. `POST /otp/send` with a phone number. You get a `request_id`; a 6-digit code is sent to the phone.
@@ -65,7 +70,16 @@ def _error_response(description: str, **examples: dict[str, Any]) -> dict[str, A
     }
 
 
+UNAUTHORIZED_RESPONSE = _error_response(
+    "Missing or invalid API key. Checked before the request body is validated.",
+    unauthorized=_error_example(
+        "UNAUTHORIZED",
+        "Missing or invalid API key. Send your API key in the X-API-Key header.",
+    ),
+)
+
 SEND_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: UNAUTHORIZED_RESPONSE,
     422: _error_response(
         "Phone number is missing or not a valid Saudi mobile number.",
         invalid_phone=_error_example(
@@ -87,6 +101,7 @@ SEND_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 VERIFY_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: UNAUTHORIZED_RESPONSE,
     400: _error_response(
         "Wrong code. The code stays usable while `attempts_remaining` > 0.",
         invalid_code=_error_example(
@@ -194,6 +209,13 @@ def _register_error_handlers(app: FastAPI) -> None:
         )
 
 
+api_key_header = APIKeyHeader(
+    name="X-API-Key",
+    auto_error=False,
+    description="API key for this service (server-side value: OTP_API_KEY).",
+)
+
+
 def create_app(
     settings: Settings | None = None,
     clock: Clock = system_clock,
@@ -205,6 +227,12 @@ def create_app(
 
     app = FastAPI(title="OTP Service", version="0.1.0", description=API_DESCRIPTION)
     _register_error_handlers(app)
+    expected_key = settings.api_key.encode()
+
+    def require_api_key(provided: str | None = Security(api_key_header)) -> None:
+        # Compare bytes: compare_digest rejects non-ASCII str, which would be a 500.
+        if provided is None or not secrets.compare_digest(provided.encode(), expected_key):
+            raise Unauthorized()
 
     @app.get(
         "/health",
@@ -243,6 +271,7 @@ def create_app(
         status_code=201,
         response_model=SendResponse,
         responses=SEND_RESPONSES,
+        dependencies=[Depends(require_api_key)],
         tags=["otp"],
     )
     def send_otp(body: SendRequest) -> Any:
@@ -261,6 +290,7 @@ def create_app(
         ),
         response_model=VerifyResponse,
         responses=VERIFY_RESPONSES,
+        dependencies=[Depends(require_api_key)],
         tags=["otp"],
     )
     def verify_otp(body: VerifyRequest) -> Any:

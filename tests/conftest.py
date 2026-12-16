@@ -7,6 +7,7 @@ from app.config import Settings
 from app.main import create_app
 
 TEST_SECRET = "test-only-secret-not-for-production-0123456789"
+TEST_API_KEY = "test-only-api-key-not-for-production-0123456789"
 PHONE = "+966512345678"
 
 
@@ -47,12 +48,15 @@ def sender() -> CapturingSender:
 
 @pytest.fixture
 def settings(tmp_path) -> Settings:
-    return Settings(hmac_secret=TEST_SECRET, db_path=str(tmp_path / "test.db"))
+    return Settings(hmac_secret=TEST_SECRET, api_key=TEST_API_KEY, db_path=str(tmp_path / "test.db"))
 
 
 @pytest.fixture
 def client(settings, clock, sender) -> TestClient:
-    return TestClient(create_app(settings=settings, clock=clock, sender=sender))
+    return TestClient(
+        create_app(settings=settings, clock=clock, sender=sender),
+        headers={"X-API-Key": TEST_API_KEY},
+    )
 
 
 @pytest.fixture

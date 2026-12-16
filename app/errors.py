@@ -22,6 +22,16 @@ class OTPError(Exception):
         self.headers = headers or {}
 
 
+class Unauthorized(OTPError):
+    status_code = 401
+    code = "UNAUTHORIZED"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Missing or invalid API key. Send your API key in the X-API-Key header."
+        )
+
+
 class RateLimited(OTPError):
     status_code = 429
     code = "RATE_LIMITED"

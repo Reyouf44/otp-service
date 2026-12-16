@@ -42,11 +42,17 @@ jobs:
       - name: Build image
         run: docker build -t otp-service:ci .
 
-      - name: Start container with throwaway secret
+      - name: Start container with throwaway secrets
         run: |
           secret="$(openssl rand -base64 48 | tr -d '\n')"
+          api_key="$(openssl rand -hex 32)"
           echo "::add-mask::$secret"
-          docker run -d --name otp-ci -p 8000:8000 -e OTP_HMAC_SECRET="$secret" otp-service:ci
+          echo "::add-mask::$api_key"
+          echo "OTP_API_KEY=$api_key" >> "$GITHUB_ENV"
+          docker run -d --name otp-ci -p 8000:8000 \
+            -e OTP_HMAC_SECRET="$secret" \
+            -e OTP_API_KEY="$api_key" \
+            otp-service:ci
 
       - name: Wait for /health (up to 30s)
         run: |
@@ -61,11 +67,25 @@ jobs:
           echo "::error::/health did not return 200 within 30 seconds"
           exit 1
 
+      - name: Request without API key is rejected
+        run: |
+          status="$(curl -s -o response.json -w '%{http_code}' \
+            -X POST http://localhost:8000/otp/send \
+            -H 'Content-Type: application/json' \
+            -d '{"phone":"0512345678"}')"
+          echo "HTTP $status"
+          cat response.json; echo
+          if [ "$status" != "401" ]; then
+            echo "::error::Expected 401 without X-API-Key, got $status"
+            exit 1
+          fi
+
       - name: Smoke test POST /otp/send
         run: |
           status="$(curl -s -o response.json -w '%{http_code}' \
             -X POST http://localhost:8000/otp/send \
             -H 'Content-Type: application/json' \
+            -H "X-API-Key: $OTP_API_KEY" \
             -d '{"phone":"0512345678"}')"
           echo "HTTP $status"
           cat response.json; echo
