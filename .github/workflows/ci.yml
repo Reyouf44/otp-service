@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Install dependencies
+        run: uv pip install --system -e ".[dev]"
+
+      - name: Generate throwaway HMAC secret
+        run: |
+          secret="$(openssl rand -base64 48 | tr -d '\n')"
+          echo "::add-mask::$secret"
+          echo "OTP_HMAC_SECRET=$secret" >> "$GITHUB_ENV"
+
+      - name: Run tests
+        run: pytest -W error
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t otp-service:ci .
+
+      - name: Start container with throwaway secret
+        run: |
+          secret="$(openssl rand -base64 48 | tr -d '\n')"
+          echo "::add-mask::$secret"
+          docker run -d --name otp-ci -p 8000:8000 -e OTP_HMAC_SECRET="$secret" otp-service:ci
+
+      - name: Wait for /health (up to 30s)
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              echo
+              echo "Healthy after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::/health did not return 200 within 30 seconds"
+          exit 1
+
+      - name: Smoke test POST /otp/send
+        run: |
+          status="$(curl -s -o response.json -w '%{http_code}' \
+            -X POST http://localhost:8000/otp/send \
+            -H 'Content-Type: application/json' \
+            -d '{"phone":"0512345678"}')"
+          echo "HTTP $status"
+          cat response.json; echo
+          if [ "$status" = "000" ] || [ "$status" -ge 500 ]; then
+            echo "::error::POST /otp/send returned $status"
+            exit 1
+          fi
+
+      - name: Container logs
+        if: always()
+        run: docker logs otp-ci || true
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f otp-ci || true
