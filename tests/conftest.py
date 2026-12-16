@@ -27,9 +27,11 @@ class CapturingSender:
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
+        self.request_ids: list[str] = []
 
-    def send(self, phone: str, code: str) -> None:
+    def send(self, phone: str, code: str, request_id: str) -> None:
         self.sent.append((phone, code))
+        self.request_ids.append(request_id)
 
     @property
     def last_code(self) -> str:

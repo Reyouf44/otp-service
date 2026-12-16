@@ -61,6 +61,14 @@ class Settings:
     global_rate_limit_window_seconds: int = 60
     # Use X-Forwarded-For only when a trusted reverse proxy sets it.
     trust_proxy: bool = False
+    # ENV; "production" refuses to start with the mock SMS sender.
+    environment: str = "development"
+    # Let the mock sender log plain codes (local debugging only).
+    debug_log_codes: bool = False
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.strip().lower() == "production"
 
     def __post_init__(self) -> None:
         _require_secret("OTP_HMAC_SECRET", self.hmac_secret)
@@ -98,4 +106,6 @@ class Settings:
                 "OTP_GLOBAL_RATE_LIMIT_WINDOW_SECONDS",
                 d["global_rate_limit_window_seconds"].default),
             trust_proxy=_env_bool("OTP_TRUST_PROXY", False),
+            environment=os.environ.get("ENV", "development"),
+            debug_log_codes=_env_bool("OTP_DEBUG_LOG_CODES", False),
         )

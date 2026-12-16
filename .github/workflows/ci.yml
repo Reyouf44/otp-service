@@ -94,6 +94,18 @@ jobs:
             exit 1
           fi
 
+      - name: Logs must not contain the OTP code
+        run: |
+          logs="$(docker logs otp-ci 2>&1)"
+          if ! grep -q "\[MOCK SMS\] code sent to +9665\*\*\*\*5678" <<< "$logs"; then
+            echo "::error::Expected masked mock send log line"
+            exit 1
+          fi
+          if grep -E "code [0-9]{6}" <<< "$logs"; then
+            echo "::error::An OTP code was written to the logs"
+            exit 1
+          fi
+
       - name: Container logs
         if: always()
         run: docker logs otp-ci || true

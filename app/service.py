@@ -95,7 +95,7 @@ class OTPService:
             )
 
         # Send after commit so the DB lock isn't held during (future) network I/O.
-        self.sender.send(phone, code)
+        self.sender.send(phone, code, request_id)
         return SendResult(request_id=request_id, expires_in=s.code_ttl_seconds)
 
     def verify(self, request_id: str, code: str) -> None:

@@ -76,11 +76,6 @@ def test_new_send_does_not_affect_other_phones(client, send_otp):
     assert resp.status_code == 200
 
 
-def test_mock_sender_logs_code_with_masked_phone(caplog):
-    from app.sender import MockSender
-
-    with caplog.at_level("WARNING", logger="otp.sender"):
-        MockSender().send(PHONE, "123456")
-    assert "123456" in caplog.text
-    assert "+9665****5678" in caplog.text
-    assert PHONE not in caplog.text
+def test_sender_receives_request_id(client, sender):
+    request_id = client.post("/otp/send", json={"phone": PHONE}).json()["request_id"]
+    assert sender.request_ids == [request_id]

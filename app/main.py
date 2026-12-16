@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.client_ip import resolve_client_ip
 from app.clock import Clock, system_clock
-from app.config import Settings
+from app.config import ConfigError, Settings
 from app.db import connect, init_db
 from app.errors import OTPError, Unauthorized
 from app.phone import PHONE_FORMAT_HELP
@@ -240,8 +240,18 @@ def create_app(
     sender: Sender | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()  # fails fast without OTP_HMAC_SECRET
+    sender = sender or MockSender(log_codes=settings.debug_log_codes)
+    if settings.is_production and isinstance(sender, MockSender):
+        raise ConfigError(
+            "ENV=production but the mock SMS sender is active, so no real SMS would be sent. "
+            "Configure a real SMS sender, or unset ENV for development."
+        )
+    if isinstance(sender, MockSender) and sender.log_codes:
+        logging.getLogger("otp").warning(
+            "OTP_DEBUG_LOG_CODES=true: plain OTP codes will be written to the logs."
+        )
     init_db(settings.db_path)
-    service = OTPService(settings, clock, sender or MockSender())
+    service = OTPService(settings, clock, sender)
 
     app = FastAPI(title="OTP Service", version="0.1.0", description=API_DESCRIPTION)
     _register_error_handlers(app)
