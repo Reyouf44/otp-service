@@ -18,6 +18,7 @@ def test_fourth_send_within_10_minutes_is_rate_limited(client, clock, sender):
     assert resp.status_code == 429
     err = resp.json()["error"]
     assert err["code"] == "RATE_LIMITED"
+    assert err["limit_scope"] == "phone"
     # First send was at t=0, now t=180: the window frees up at t=600.
     assert err["retry_after_seconds"] == 420
     assert resp.headers["Retry-After"] == "420"

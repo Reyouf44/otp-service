@@ -32,15 +32,28 @@ class Unauthorized(OTPError):
         )
 
 
+def format_window(seconds: int) -> str:
+    if seconds % 60 == 0:
+        minutes = seconds // 60
+        return f"{minutes} minute" if minutes == 1 else f"{minutes} minutes"
+    return f"{seconds} seconds"
+
+
 class RateLimited(OTPError):
     status_code = 429
     code = "RATE_LIMITED"
 
-    def __init__(self, retry_after: int, max_sends: int, window_seconds: int) -> None:
+    _SUBJECT = {
+        "phone": "Too many codes requested for this phone number",
+        "ip": "Too many codes requested from your IP address",
+        "global": "The service is sending too many codes right now across all callers",
+    }
+
+    def __init__(self, scope: str, retry_after: int, max_sends: int, window_seconds: int) -> None:
         super().__init__(
-            f"Too many codes requested for this phone number (max {max_sends} per "
-            f"{window_seconds // 60} minutes). Try again in {retry_after} seconds.",
-            extra={"retry_after_seconds": retry_after},
+            f"{self._SUBJECT[scope]} (max {max_sends} per {format_window(window_seconds)}). "
+            f"Try again in {retry_after} seconds.",
+            extra={"retry_after_seconds": retry_after, "limit_scope": scope},
             headers={"Retry-After": str(retry_after)},
         )
 

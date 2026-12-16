@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.client_ip import resolve_client_ip
 from app.clock import Clock, system_clock
 from app.config import Settings
 from app.db import connect, init_db
@@ -45,7 +46,9 @@ One-time password (OTP) service for Saudi mobile numbers.
 **Rules**
 - Codes expire 5 minutes after sending.
 - 5 wrong attempts lock a code; request a new one.
-- At most 3 sends per phone number per 10 minutes (`429` with `Retry-After`).
+- Send limits (defaults; configurable): 3 per phone number per 10 minutes, 10 per client IP
+  per 10 minutes, 100 per minute across all callers. Exceeding any returns `429` with
+  `Retry-After`; `error.limit_scope` says which one.
 - Sending a new code invalidates earlier unused codes for that phone.
 - A code can be verified only once.
 
@@ -89,13 +92,28 @@ SEND_RESPONSES: dict[int | str, dict[str, Any]] = {
         ),
     ),
     429: _error_response(
-        "Too many sends for this phone number. Wait `retry_after_seconds` (also in the "
-        "`Retry-After` header).",
-        rate_limited=_error_example(
+        "A send limit was hit. `error.limit_scope` says which (phone, ip or global). Wait "
+        "`retry_after_seconds` (also in the `Retry-After` header) before sending again.",
+        phone_limit=_error_example(
             "RATE_LIMITED",
             "Too many codes requested for this phone number (max 3 per 10 minutes). "
             "Try again in 412 seconds.",
             retry_after_seconds=412,
+            limit_scope="phone",
+        ),
+        ip_limit=_error_example(
+            "RATE_LIMITED",
+            "Too many codes requested from your IP address (max 10 per 10 minutes). "
+            "Try again in 95 seconds.",
+            retry_after_seconds=95,
+            limit_scope="ip",
+        ),
+        global_limit=_error_example(
+            "RATE_LIMITED",
+            "The service is sending too many codes right now across all callers "
+            "(max 100 per 1 minute). Try again in 12 seconds.",
+            retry_after_seconds=12,
+            limit_scope="global",
         ),
     ),
 }
@@ -266,7 +284,7 @@ def create_app(
             "Generates a 6-digit code, sends it to the phone (mock sender: logged, not SMS), "
             "and returns a `request_id` for verification. The code expires in 5 minutes. "
             "Any earlier unused code for the same phone stops working. "
-            "Limited to 3 sends per phone per 10 minutes."
+            "Rate limited per phone number, per client IP and globally (see 429)."
         ),
         status_code=201,
         response_model=SendResponse,
@@ -274,8 +292,9 @@ def create_app(
         dependencies=[Depends(require_api_key)],
         tags=["otp"],
     )
-    def send_otp(body: SendRequest) -> Any:
-        result = service.send(body.phone)
+    def send_otp(body: SendRequest, request: Request) -> Any:
+        client_ip = resolve_client_ip(request, settings.trust_proxy)
+        result = service.send(body.phone, client_ip)
         return {"request_id": result.request_id, "phone": body.phone, "expires_in": result.expires_in}
 
     @app.post(

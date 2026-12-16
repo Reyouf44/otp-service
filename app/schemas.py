@@ -80,6 +80,13 @@ class ErrorBody(BaseModel):
     retry_after_seconds: int | None = Field(
         default=None, description="Present on RATE_LIMITED; same value as the Retry-After header."
     )
+    limit_scope: Literal["phone", "ip", "global"] | None = Field(
+        default=None,
+        description=(
+            "Present on RATE_LIMITED: which limit was hit. `phone` = this phone number, "
+            "`ip` = your IP address, `global` = all callers combined."
+        ),
+    )
     details: list[ErrorDetail] | None = Field(
         default=None, description="Present on validation errors: which field failed and why."
     )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sqlite3
 from dataclasses import dataclass
 
 from app import security
@@ -22,6 +23,29 @@ from app.errors import (
 from app.sender import Sender
 
 
+def _retry_after(
+    conn: sqlite3.Connection,
+    where: str,
+    params: tuple,
+    max_sends: int,
+    window_seconds: int,
+    now: float,
+) -> int | None:
+    """Seconds until one more send fits in the sliding window, or None if it fits now.
+
+    `where` is one of the fixed SQL fragments in OTPService.send, never user input.
+    """
+    rows = conn.execute(
+        f"SELECT created_at FROM otp_requests WHERE {where} AND created_at > ? "
+        "ORDER BY created_at DESC LIMIT ?",
+        (*params, now - window_seconds, max_sends),
+    ).fetchall()
+    if len(rows) < max_sends:
+        return None
+    # Another send fits once the max_sends-th most recent one leaves the window.
+    return max(1, math.ceil(rows[-1]["created_at"] + window_seconds - now))
+
+
 @dataclass(frozen=True)
 class SendResult:
     request_id: str
@@ -34,25 +58,28 @@ class OTPService:
         self.clock = clock
         self.sender = sender
 
-    def send(self, phone: str) -> SendResult:
+    def send(self, phone: str, client_ip: str) -> SendResult:
         """`phone` must already be normalized to +9665XXXXXXXX."""
         s = self.settings
         now = self.clock()
-        window_start = now - s.rate_limit_window_seconds
+        limits = (
+            ("phone", "phone = ?", (phone,), s.rate_limit_max_sends, s.rate_limit_window_seconds),
+            ("ip", "client_ip = ?", (client_ip,),
+             s.ip_rate_limit_max_sends, s.ip_rate_limit_window_seconds),
+            ("global", "1 = 1", (),
+             s.global_rate_limit_max_sends, s.global_rate_limit_window_seconds),
+        )
 
         code = security.generate_code()
         request_id = security.generate_request_id()
         code_hash = security.hash_code(s.hmac_secret, request_id, code)
 
         with write_transaction(s.db_path) as conn:
-            recent = conn.execute(
-                "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM otp_requests "
-                "WHERE phone = ? AND created_at > ?",
-                (phone, window_start),
-            ).fetchone()
-            if recent["n"] >= s.rate_limit_max_sends:
-                retry_after = max(1, math.ceil(recent["oldest"] + s.rate_limit_window_seconds - now))
-                raise RateLimited(retry_after, s.rate_limit_max_sends, s.rate_limit_window_seconds)
+            # Most specific first, so callers see the limit they can act on.
+            for scope, where, params, max_sends, window in limits:
+                retry_after = _retry_after(conn, where, params, max_sends, window, now)
+                if retry_after is not None:
+                    raise RateLimited(scope, retry_after, max_sends, window)
 
             # Only the newest code for a phone number can be used.
             conn.execute(
@@ -61,9 +88,10 @@ class OTPService:
                 (phone,),
             )
             conn.execute(
-                "INSERT INTO otp_requests (id, phone, code_hash, created_at, expires_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (request_id, phone, code_hash, now, now + s.code_ttl_seconds),
+                "INSERT INTO otp_requests "
+                "(id, phone, code_hash, created_at, expires_at, client_ip) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (request_id, phone, code_hash, now, now + s.code_ttl_seconds, client_ip),
             )
 
         # Send after commit so the DB lock isn't held during (future) network I/O.
